@@ -144,7 +144,7 @@ export default function ContactoPage() {
 
               <Reveal delay={0}>
                 <a
-                  href="http://wa.me/9993790275"
+                  href="http://wa.me/9991810904"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block"
@@ -159,7 +159,7 @@ export default function ContactoPage() {
                           WhatsApp
                         </p>
                         <p className="text-sm font-medium text-neutral-800">
-                          999 379 0275
+                          999 181 0904
                         </p>
                       </div>
                     </CardContent>

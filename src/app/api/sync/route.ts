@@ -6,7 +6,7 @@ import { cookies } from "next/headers";
 import { timingSafeEqual } from "crypto";
 
 const VTOOLS_URL =
-  "https://events.vtools.ieee.org/feeds/v7/c/SBC03105.json?span=now-3.year~now.1.month&sort=start_time&tags=WebRAS";
+  "https://events.vtools.ieee.org/feeds/v7/c/SBC03105.json?span=now-7.year~now+2.year&sort=start_time&tags=WebRAS";
 
 const LONGITUD_MAXIMA_DESCRIPCION = 200;
 

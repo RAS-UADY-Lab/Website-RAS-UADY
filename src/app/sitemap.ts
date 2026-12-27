@@ -7,7 +7,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   return [
     { url: baseUrl, lastModified: ahora, changeFrequency: 'weekly', priority: 1 },
-    { url: `${baseUrl}/CABR`, lastModified: ahora, changeFrequency: 'daily', priority: 0.9 },
+    { url: `${baseUrl}/CABR`, lastModified: ahora, changeFrequency: 'weekly', priority: 0.9 },
     { url: `${baseUrl}/nosotros`, lastModified: ahora, changeFrequency: 'monthly', priority: 0.7 },
     { url: `${baseUrl}/actividades`, lastModified: ahora, changeFrequency: 'weekly', priority: 0.7 },
     { url: `${baseUrl}/proyectos`, lastModified: ahora, changeFrequency: 'monthly', priority: 0.6 },

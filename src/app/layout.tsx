@@ -13,7 +13,13 @@ const montserrat = Montserrat({
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://rasuady.com"),
-  title: "IEEE RAS UADY | Capítulo Estudiantil",
+  alternates: {
+    canonical: "./",
+  },
+  title: {
+    default: "IEEE RAS UADY | Capítulo Estudiantil",
+    template: "%s | IEEE RAS UADY",
+  },
   description:
     "Sitio oficial de la Sociedad de Robótica y Automatización en la Facultad de Ingeniería de la UADY.",
   manifest: "/site.webmanifest?v=1.0",
@@ -25,7 +31,11 @@ export const metadata: Metadata = {
       { url: "/favicon-32x32.png?v=1.0", sizes: "32x32", type: "image/png" },
     ],
     apple: [
-      { url: "/apple-touch-icon.png?v=1.0", sizes: "180x180", type: "image/png" },
+      {
+        url: "/apple-touch-icon.png?v=1.0",
+        sizes: "180x180",
+        type: "image/png",
+      },
     ],
   },
   openGraph: {
@@ -47,6 +57,28 @@ export const metadata: Metadata = {
   },
 };
 
+const jsonLdGlobal = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://rasuady.com",
+      name: "IEEE RAS UADY",
+      alternateName: ["RAS UADY", "Capítulo Estudiantil IEEE RAS UADY"],
+      url: "https://rasuady.com",
+      inLanguage: "es-MX",
+    },
+    {
+      "@type": "Organization",
+      "@id": "https://rasuady.com",
+      name: "IEEE RAS UADY",
+      url: "https://rasuady.com",
+      logo: "https://rasuady.com",
+      sameAs: ["https://facebook.com", "https://instagram.com"],
+    },
+  ],
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -57,6 +89,12 @@ export default function RootLayout({
       <body
         className={`${montserrat.className} min-h-screen flex flex-col bg-slate-50`}
       >
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(jsonLdGlobal).replace(/</g, "\\u003c"),
+          }}
+        />
         <Navbar />
 
         <main className="flex-1 -mt-20">

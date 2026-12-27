@@ -4,12 +4,6 @@ import Link from "next/link";
 import Image from "next/image";
 import Reveal from "@/components/ui/Reveal";
 
-export const metadata: Metadata = {
-  title: "Enlaces | IEEE RAS UADY",
-  description:
-    "Todos los enlaces oficiales del Capítulo Estudiantil IEEE RAS UADY en un solo lugar.",
-};
-
 interface EnlaceItem {
   icono?: string;
   etiqueta: string;
@@ -347,7 +341,7 @@ export default function EnlacesPage() {
                   Evento destacado
                 </span>
                 <span className="block text-base font-bold leading-tight text-white">
-                  2do Concurso Anual de Batalla de Robots
+                  Concurso Anual de Batalla de Robots
                 </span>
                 <span className="mt-0.5 block text-xs text-white/70">
                   Minisumo autónomo y Carrera de Caminantes

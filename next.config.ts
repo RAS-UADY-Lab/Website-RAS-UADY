@@ -10,7 +10,7 @@ const nextConfig = {
     ignoreDuringBuilds: true,
   },
 
-  // 3. Tus dominios de imágenes (Asegúrate de mantener los que ya tenías)
+  // 3. Tus dominios de imágenes
   images: {
     remotePatterns: [
       {
