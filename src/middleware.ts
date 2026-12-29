@@ -1,17 +1,7 @@
 //src/middleware.ts
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-
-/**
- * Normaliza ADMIN_EMAILS: recorta espacios, unifica a minúsculas y descarta
- * entradas vacías para que una variable sin definir nunca autorice a nadie.
- */
-const correosAdministradores = new Set(
-  (process.env.ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((correo) => correo.trim().toLowerCase())
-    .filter(Boolean),
-);
+import { ORG_ID } from "@/lib/supabase";
 
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -42,8 +32,20 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const correoActual = user?.email?.toLowerCase() ?? "";
-  const esAdministrador =
-    correoActual !== "" && correosAdministradores.has(correoActual);
+  let esAdministrador = false;
+
+  if (correoActual !== "") {
+    const { data: adminRows } = await supabase
+      .from("admins")
+      .select("organizacion_id, es_super_admin")
+      .eq("email", correoActual);
+
+    esAdministrador = Boolean(
+      adminRows?.some(
+        (row) => row.es_super_admin === true || row.organizacion_id === ORG_ID,
+      ),
+    );
+  }
 
   /**
    * Las redirecciones conservan las cookies de sesión refrescadas durante

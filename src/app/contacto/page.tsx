@@ -1,9 +1,26 @@
 "use client";
 
-import { useState, FormEvent } from "react";
+import { useState, useEffect, FormEvent } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import DropdownSelect from "@/components/ui/dropdown-select";
 import Reveal from "@/components/ui/Reveal";
+import { supabase, ORG_ID } from "@/lib/supabase";
+
+const FALLBACK_WHATSAPP = "9991810904";
+
+function formatearWhatsapp(raw: string) {
+  const digitos = raw.replace(/\D/g, "");
+  if (digitos.length === 10) {
+    return {
+      href: `https://wa.me/52${digitos}`,
+      texto: `${digitos.slice(0, 3)} ${digitos.slice(3, 6)} ${digitos.slice(6)}`,
+    };
+  }
+  return {
+    href: `https://wa.me/${digitos || FALLBACK_WHATSAPP}`,
+    texto: raw || "999 181 0904",
+  };
+}
 
 const ASUNTO_OPTIONS = [
   { value: "1", label: "Duda" },
@@ -28,6 +45,25 @@ export default function ContactoPage() {
     "idle" | "loading" | "success" | "error"
   >("idle");
   const [feedbackMessage, setFeedbackMessage] = useState("");
+  const [whatsapp, setWhatsapp] = useState(FALLBACK_WHATSAPP);
+
+  useEffect(() => {
+    const cargarContacto = async () => {
+      const { data } = await supabase
+        .from("organizaciones")
+        .select("whatsapp_presidente")
+        .eq("id", ORG_ID)
+        .maybeSingle();
+
+      if (data?.whatsapp_presidente?.trim()) {
+        setWhatsapp(data.whatsapp_presidente.trim());
+      }
+    };
+
+    cargarContacto();
+  }, []);
+
+  const whatsappInfo = formatearWhatsapp(whatsapp);
 
   // Validación reactiva: El botón se activa solo si los campos obligatorios tienen texto
   const isFormValid =
@@ -144,7 +180,7 @@ export default function ContactoPage() {
 
               <Reveal delay={0}>
                 <a
-                  href="http://wa.me/9991810904"
+                  href={whatsappInfo.href}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block"
@@ -159,7 +195,7 @@ export default function ContactoPage() {
                           WhatsApp
                         </p>
                         <p className="text-sm font-medium text-neutral-800">
-                          999 181 0904
+                          {whatsappInfo.texto}
                         </p>
                       </div>
                     </CardContent>

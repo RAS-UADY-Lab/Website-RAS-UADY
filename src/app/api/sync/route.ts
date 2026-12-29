@@ -4,9 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { timingSafeEqual } from "crypto";
-
-const VTOOLS_URL =
-  "https://events.vtools.ieee.org/feeds/v7/c/SBC03105.json?span=now-7.year~now+2.year&sort=start_time&tags=WebRAS";
+import { ORG_ID } from "@/lib/supabase";
 
 const LONGITUD_MAXIMA_DESCRIPCION = 200;
 
@@ -92,13 +90,6 @@ function extraerEnlaceImagen(texto: string | null | undefined): string | null {
     : null;
 }
 
-const correosAdministradores = new Set(
-  (process.env.ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((correo) => correo.trim().toLowerCase())
-    .filter(Boolean),
-);
-
 /**
  * Valida el encabezado Authorization contra CRON_SECRET en tiempo constante.
  * Si el secreto no está configurado, se rechaza cualquier solicitud.
@@ -115,8 +106,8 @@ function esCronValido(request: Request): boolean {
 }
 
 /**
- * Verifica la sesión contra el servidor de autenticación y exige que el
- * correo pertenezca a ADMIN_EMAILS.
+ * Verifica la sesión contra el servidor de autenticación y consulta
+ * `public.admins` (única fuente de verdad) para validar acceso a ORG_ID.
  */
 async function esAdministradorAutenticado(): Promise<boolean> {
   const cookieStore = await cookies();
@@ -146,7 +137,18 @@ async function esAdministradorAutenticado(): Promise<boolean> {
   } = await supabaseAuth.auth.getUser();
 
   const correo = user?.email?.toLowerCase();
-  return Boolean(correo && correosAdministradores.has(correo));
+  if (!correo) return false;
+
+  const { data: adminRows } = await supabaseAuth
+    .from("admins")
+    .select("organizacion_id, es_super_admin")
+    .eq("email", correo);
+
+  return Boolean(
+    adminRows?.some(
+      (row) => row.es_super_admin === true || row.organizacion_id === ORG_ID,
+    ),
+  );
 }
 
 const respuestaNoAutorizado = () =>
@@ -166,7 +168,21 @@ async function sincronizar(): Promise<NextResponse> {
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
     );
 
-    const response = await fetch(VTOOLS_URL, {
+    const { data: org, error: errorOrg } = await supabaseAdmin
+      .from("organizaciones")
+      .select("vtools_code, vtools_tag")
+      .eq("id", ORG_ID)
+      .single();
+
+    if (errorOrg || !org?.vtools_code || !org?.vtools_tag) {
+      throw new Error(
+        `La organización '${ORG_ID}' no tiene configurado vtools_code/vtools_tag.`,
+      );
+    }
+
+    const vtoolsUrl = `https://events.vtools.ieee.org/feeds/v7/c/${encodeURIComponent(org.vtools_code)}.json?span=now-7.year~now+2.year&sort=start_time&tags=${encodeURIComponent(org.vtools_tag)}`;
+
+    const response = await fetch(vtoolsUrl, {
       cache: "no-store",
       headers: { Accept: "application/json" },
     });
@@ -215,46 +231,75 @@ async function sincronizar(): Promise<NextResponse> {
       });
     }
 
-    const { data: existentes, error: errorConsulta } = await supabaseAdmin
-      .from("actividades")
-      .select("vtools_id, oculto, protegido")
-      .not("vtools_id", "is", null);
-
-    if (errorConsulta) throw errorConsulta;
-
-    const ocultos = new Set(
-      (existentes ?? []).filter((e) => e.oculto).map((e) => e.vtools_id),
-    );
-    const protegidos = new Set(
-      (existentes ?? []).filter((e) => e.protegido).map((e) => e.vtools_id),
-    );
-
-    const actividadesFinales = Array.from(unicas.values())
-      .filter((act) => !protegidos.has(act.vtools_id))
-      .map((act) => ({ ...act, oculto: ocultos.has(act.vtools_id) }));
-
-    if (actividadesFinales.length === 0) {
+    const vtoolsIds = Array.from(unicas.keys());
+    if (vtoolsIds.length === 0) {
       return NextResponse.json({
         exito: true,
         mensaje: "Todo está al día. No hubo eventos nuevos que actualizar.",
       });
     }
 
-    const { error } = await supabaseAdmin
+    const { data: existentes, error: errorConsulta } = await supabaseAdmin
       .from("actividades")
-      .upsert(actividadesFinales, {
-        onConflict: "vtools_id",
-        ignoreDuplicates: false,
-      });
+      .select("id, vtools_id, protegido")
+      .in("vtools_id", vtoolsIds);
 
-    if (error) throw new Error(`Error de Supabase: ${error.message}`);
+    if (errorConsulta) throw errorConsulta;
+
+    const protegidos = new Set(
+      (existentes ?? []).filter((e) => e.protegido).map((e) => e.vtools_id),
+    );
+
+    const actividadesPorActualizar = Array.from(unicas.values()).filter(
+      (act) => !protegidos.has(act.vtools_id),
+    );
+
+    // 1. Upsert de datos compartidos sin sobrescribir vínculos ni banderas por org
+    if (actividadesPorActualizar.length > 0) {
+      const { error } = await supabaseAdmin
+        .from("actividades")
+        .upsert(actividadesPorActualizar, {
+          onConflict: "vtools_id",
+          ignoreDuplicates: false,
+        });
+
+      if (error) throw new Error(`Error de Supabase: ${error.message}`);
+    }
+
+    // 2. Asegurar vínculo actividad ↔ ORG_ID preservando oculto/destacada existentes
+    const { data: actividadesActuales, error: errorIds } = await supabaseAdmin
+      .from("actividades")
+      .select("id, vtools_id")
+      .in("vtools_id", vtoolsIds);
+
+    if (errorIds) throw errorIds;
+
+    const vinculos = (actividadesActuales ?? []).map((act) => ({
+      actividad_id: act.id,
+      organizacion_id: ORG_ID,
+      oculto: false,
+      destacada: false,
+    }));
+
+    if (vinculos.length > 0) {
+      const { error: errorVinculos } = await supabaseAdmin
+        .from("actividad_organizaciones")
+        .upsert(vinculos, {
+          onConflict: "actividad_id,organizacion_id",
+          ignoreDuplicates: true,
+        });
+
+      if (errorVinculos) {
+        throw new Error(`Error al vincular eventos: ${errorVinculos.message}`);
+      }
+    }
 
     const sufijo =
       descartados > 0 ? ` Se omitieron ${descartados} registros incompletos.` : "";
 
     return NextResponse.json({
       exito: true,
-      mensaje: `Sincronización exitosa. ${actividadesFinales.length} eventos procesados.${sufijo}`,
+      mensaje: `Sincronización exitosa. ${vinculos.length} eventos procesados.${sufijo}`,
     });
   } catch (error) {
     const detalle =
@@ -278,8 +323,8 @@ export async function POST(request: Request) {
 }
 
 /**
- * Los planificadores de tareas (p. ej. Vercel Cron) invocan por GET; este
- * método solo acepta la clave CRON y nunca una sesión de navegador.
+ * Los planificadores de tareas invocan por GET; este método solo acepta
+ * la clave CRON y nunca una sesión de navegador.
  */
 export async function GET(request: Request) {
   if (esCronValido(request)) {

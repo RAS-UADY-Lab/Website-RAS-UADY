@@ -10,7 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { createBrowserClient } from "@supabase/ssr";
+import { supabase, ORG_ID } from "@/lib/supabase";
 import Reveal from "@/components/ui/Reveal";
 
 // --- Interfaces para tipado ---
@@ -55,11 +55,6 @@ export default function HomePage() {
     opacity: 0, // Inicia invisible para el primer Fade In
     isTransitioning: true, // Controla si CSS debe animar o aplicar instantáneamente
   });
-
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  );
 
   useEffect(() => {
     // 1. Motor de animación de la esfera
@@ -112,12 +107,17 @@ export default function HomePage() {
         supabase
           .from("proyectos")
           .select("id", { count: "exact", head: true })
+          .eq("organizacion_id", ORG_ID)
           .eq("oculto", false),
         supabase
-          .from("actividades")
-          .select("id", { count: "exact", head: true })
+          .from("actividad_organizaciones")
+          .select("actividad_id, actividades!inner(id, fecha_inicio)", {
+            count: "exact",
+            head: true,
+          })
+          .eq("organizacion_id", ORG_ID)
           .eq("oculto", false)
-          .gte("fecha_inicio", `${currentYear}-01-01T00:00:00Z`),
+          .gte("actividades.fecha_inicio", `${currentYear}-01-01T00:00:00Z`),
       ]);
 
       setStats({
@@ -127,18 +127,25 @@ export default function HomePage() {
       });
 
       const resDestacada = await supabase
-        .from("actividades")
-        .select("id, titulo, descripcion, enlace, imagen_url, fecha_inicio")
+        .from("actividad_organizaciones")
+        .select(
+          "actividades!inner(id, titulo, descripcion, enlace, imagen_url, fecha_inicio)",
+        )
+        .eq("organizacion_id", ORG_ID)
         .eq("destacada", true)
         .eq("oculto", false)
         .limit(1)
-        .single();
+        .maybeSingle();
 
-      if (resDestacada.data) setDestacada(resDestacada.data);
+      if (resDestacada.data?.actividades) {
+        const act = resDestacada.data.actividades as unknown as ActividadDestacada;
+        setDestacada(act);
+      }
 
       const resPats = await supabase
         .from("patrocinadores")
         .select("*")
+        .eq("organizacion_id", ORG_ID)
         .eq("activo", true)
         .order("creado_en", { ascending: false });
 
@@ -154,7 +161,7 @@ export default function HomePage() {
       clearTimeout(initialTimer);
       clearInterval(orbInterval);
     };
-  }, [supabase]);
+  }, []);
 
   // Umbral de estadísticas
   const showStats = stats.proyectos >= 2 || stats.eventos >= 5;

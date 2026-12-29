@@ -22,9 +22,9 @@
         "binding": "IMAGES"
     },
     "vars": {
+        "NEXT_PUBLIC_ORG_ID": "ras",
         "NEXT_PUBLIC_SUPABASE_URL": "https://rvasisdsvafihnugbsvs.supabase.co",
         "NEXT_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_oghZ3LYRREwyuosu-NvLgw_-_WTuvEn",
-        "ADMIN_EMAILS": "ras.fiuady@gmail.com,eduardochan_cach@hotmail.com",
         "CONTACT_EMAIL": "ras.fiuady@gmail.com",
         "SENDER_EMAIL": "onboarding@resend.dev"
     }

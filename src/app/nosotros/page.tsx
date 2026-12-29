@@ -9,7 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { createBrowserClient } from "@supabase/ssr";
+import { supabase, ORG_ID } from "@/lib/supabase";
 import Reveal from "@/components/ui/Reveal";
 
 interface Directivo {
@@ -22,32 +22,45 @@ interface Directivo {
   orden: number;
 }
 
+interface Consejero {
+  consejero_nombre: string | null;
+  consejero_foto_url: string | null;
+  consejero_descripcion: string | null;
+}
+
 export default function NosotrosPage() {
   const [directivos, setDirectivos] = useState<Directivo[]>([]);
+  const [consejero, setConsejero] = useState<Consejero | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  );
-
   useEffect(() => {
-    const fetchDirectivos = async () => {
+    const fetchNosotrosData = async () => {
       setIsLoading(true);
-      const { data, error } = await supabase
-        .from("directivos")
-        .select("*")
-        .eq("activo", true)
-        .order("orden", { ascending: true });
+      const [resDirs, resOrg] = await Promise.all([
+        supabase
+          .from("directivos")
+          .select("*")
+          .eq("organizacion_id", ORG_ID)
+          .eq("activo", true)
+          .order("orden", { ascending: true }),
+        supabase
+          .from("organizaciones")
+          .select("consejero_nombre, consejero_foto_url, consejero_descripcion")
+          .eq("id", ORG_ID)
+          .maybeSingle(),
+      ]);
 
-      if (!error && data) {
-        setDirectivos(data);
+      if (!resDirs.error && resDirs.data) {
+        setDirectivos(resDirs.data);
+      }
+      if (!resOrg.error && resOrg.data?.consejero_nombre) {
+        setConsejero(resOrg.data);
       }
       setIsLoading(false);
     };
 
-    fetchDirectivos();
-  }, [supabase]);
+    fetchNosotrosData();
+  }, []);
 
   // Lógica para separar la generación actual del histórico
   const periodosUnicos = Array.from(new Set(directivos.map((d) => d.periodo)))
@@ -127,6 +140,56 @@ export default function NosotrosPage() {
           </div>
         </div>
       </section>
+
+      {/* CONSEJERO DEL CAPÍTULO */}
+      {!isLoading && consejero?.consejero_nombre && (
+        <section className="bg-white pt-20 pb-4">
+          <div className="container mx-auto max-w-4xl px-4 md:px-8">
+            <div className="mb-12 text-center">
+              <Reveal delay={0}>
+                <h2 className="text-3xl md:text-4xl font-bold tracking-tight bg-gradient-to-t from-[#5f2167] to-[#98002e] bg-clip-text text-transparent">
+                  Consejero del Capítulo
+                </h2>
+              </Reveal>
+              <Reveal delay={0}>
+                <div className="h-1 w-20 bg-gradient-to-r from-[#5f2167] to-[#98002e] mx-auto mt-6 rounded-full"></div>
+              </Reveal>
+            </div>
+
+            <Reveal delay={0}>
+              <Card className="group card-brand ring-0 flex flex-col md:flex-row gap-0 pb-0 overflow-hidden transition-all duration-300 hover:shadow-md hover:shadow-neutral-900/10 hover:-translate-y-1 bg-white">
+                <div className="relative w-full aspect-video md:aspect-video md:w-[384px] lg:w-[420px] shrink-0 bg-neutral-100 overflow-hidden">
+                  <FallbackImage
+                    src={
+                      consejero.consejero_foto_url ||
+                      "/IMG/MesaDirectiva/Default.jpg"
+                    }
+                    alt={`Fotografía de ${consejero.consejero_nombre}`}
+                    fill
+                    className="object-cover transition-transform duration-500 group-hover:scale-105"
+                  />
+                </div>
+                <div className="flex flex-1 flex-col justify-center p-6 md:p-8">
+                  <CardHeader className="p-0 pb-3">
+                    <CardTitle className="text-2xl text-fluid-gradient">
+                      {consejero.consejero_nombre}
+                    </CardTitle>
+                    <p className="text-sm text-neutral-400 tracking-widest mt-1">
+                      Consejero
+                    </p>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <CardDescription className="text-sm md:text-base text-neutral-600 leading-relaxed">
+                      {consejero.consejero_descripcion ||
+                        "Guía académico y respaldo institucional del capítulo ante la Facultad de Ingeniería y la red global de IEEE."}
+                    </CardDescription>
+                  </CardContent>
+                </div>
+              </Card>
+            </Reveal>
+          </div>
+        </section>
+      )}
 
       {/* MESA DIRECTIVA ACTUAL */}
       <section className="bg-white py-20">

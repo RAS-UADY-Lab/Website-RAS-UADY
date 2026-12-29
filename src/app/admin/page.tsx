@@ -5,9 +5,19 @@ import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import { Card, CardContent } from "@/components/ui/card";
 import { createBrowserClient } from "@supabase/ssr";
+import { ORG_ID } from "@/lib/supabase";
 import toast, { Toaster } from "react-hot-toast";
 
 // --- INTERFACES ---
+interface OrganizacionAdmin {
+  id: string;
+  nombre: string;
+  whatsapp_presidente: string | null;
+  consejero_nombre: string | null;
+  consejero_foto_url: string | null;
+  consejero_descripcion: string | null;
+}
+
 interface ActividadAdmin {
   id: string;
   titulo: string;
@@ -20,6 +30,7 @@ interface ActividadAdmin {
   oculto: boolean;
   protegido: boolean;
   destacada: boolean;
+  orgs_vinculadas: string[];
 }
 
 interface DirectivoAdmin {
@@ -109,7 +120,7 @@ const mensajeDeError = (error: unknown, porDefecto: string) => {
 };
 
 const subirImagen = async (file: File) => {
-  const ruta = `${crypto.randomUUID()}.${EXTENSIONES_POR_MIME[file.type]}`;
+  const ruta = `${ORG_ID}/${crypto.randomUUID()}.${EXTENSIONES_POR_MIME[file.type]}`;
   const { error } = await supabase.storage
     .from(BUCKET_IMAGENES)
     .upload(ruta, file, {
@@ -141,6 +152,15 @@ export default function AdminDashboard() {
   const [directivos, setDirectivos] = useState<DirectivoAdmin[]>([]);
   const [proyectos, setProyectos] = useState<ProyectoAdmin[]>([]);
   const [patrocinadores, setPatrocinadores] = useState<PatrocinadorAdmin[]>([]);
+  const [organizaciones, setOrganizaciones] = useState<OrganizacionAdmin[]>([]);
+  const [esSuperAdmin, setEsSuperAdmin] = useState(false);
+  const [configFormData, setConfigFormData] = useState({
+    whatsapp_presidente: "",
+    consejero_nombre: "",
+    consejero_descripcion: "",
+    consejero_foto_url: "" as string | null,
+  });
+  const [consejeroFile, setConsejeroFile] = useState<File | null>(null);
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [actTabInfo, setActTabInfo] = useState<"activas" | "papelera">(
@@ -161,6 +181,7 @@ export default function AdminDashboard() {
     fecha: "",
     enlace: "",
     descripcion: "",
+    orgs: [ORG_ID] as string[],
   });
   const [dirFormData, setDirFormData] = useState({
     nombre: "",
@@ -187,27 +208,102 @@ export default function AdminDashboard() {
   // --- CARGA DE DATOS ---
   const fetchData = useCallback(async (silencioso = false) => {
     if (!silencioso) setIsLoading(true);
-    const [resActs, resDirs, resProys, resPats] = await Promise.all([
+    const [
+      { data: authData },
+      resOrgs,
+      resActs,
+      resAllLinks,
+      resDirs,
+      resProys,
+      resPats,
+    ] = await Promise.all([
+      supabase.auth.getUser(),
       supabase
-        .from("actividades")
-        .select("*")
-        .order("fecha_inicio", { ascending: false }),
+        .from("organizaciones")
+        .select(
+          "id, nombre, whatsapp_presidente, consejero_nombre, consejero_foto_url, consejero_descripcion",
+        )
+        .order("id", { ascending: true }),
+      supabase
+        .from("actividad_organizaciones")
+        .select(
+          "oculto, destacada, actividades!inner(id, titulo, descripcion, enlace, fecha_inicio, imagen_url, origen, es_interna, protegido)",
+        )
+        .eq("organizacion_id", ORG_ID),
+      supabase
+        .from("actividad_organizaciones")
+        .select("actividad_id, organizacion_id"),
       supabase
         .from("directivos")
         .select("*")
+        .eq("organizacion_id", ORG_ID)
         .order("orden", { ascending: true }),
       supabase
         .from("proyectos")
         .select("*")
+        .eq("organizacion_id", ORG_ID)
         .order("creado_en", { ascending: false }),
       supabase
         .from("patrocinadores")
         .select("*")
+        .eq("organizacion_id", ORG_ID)
         .order("creado_en", { ascending: false }),
     ]);
 
+    const correo = authData.user?.email?.toLowerCase() ?? "";
+    if (correo) {
+      const { data: adminRows } = await supabase
+        .from("admins")
+        .select("es_super_admin")
+        .eq("email", correo);
+      setEsSuperAdmin(Boolean(adminRows?.some((r) => r.es_super_admin)));
+    }
+
+    if (!resOrgs.error && resOrgs.data) {
+      setOrganizaciones(resOrgs.data);
+      const actual = resOrgs.data.find((o) => o.id === ORG_ID);
+      if (actual) {
+        setConfigFormData({
+          whatsapp_presidente: actual.whatsapp_presidente ?? "",
+          consejero_nombre: actual.consejero_nombre ?? "",
+          consejero_descripcion: actual.consejero_descripcion ?? "",
+          consejero_foto_url: actual.consejero_foto_url ?? null,
+        });
+      }
+    }
+
+    const linksPorActividad = new Map<string, string[]>();
+    if (!resAllLinks.error && resAllLinks.data) {
+      for (const link of resAllLinks.data) {
+        const lista = linksPorActividad.get(link.actividad_id) ?? [];
+        lista.push(link.organizacion_id);
+        linksPorActividad.set(link.actividad_id, lista);
+      }
+    }
+
     if (resActs.error) toast.error("Error al cargar actividades.");
-    else setActividades(resActs.data || []);
+    else {
+      const mapeadas: ActividadAdmin[] = (resActs.data || [])
+        .map((row) => {
+          const act = row.actividades as unknown as Omit<
+            ActividadAdmin,
+            "oculto" | "destacada" | "orgs_vinculadas"
+          >;
+          return {
+            ...act,
+            oculto: Boolean(row.oculto),
+            destacada: Boolean(row.destacada),
+            orgs_vinculadas: linksPorActividad.get(act.id) ?? [ORG_ID],
+          };
+        })
+        .sort(
+          (a, b) =>
+            new Date(b.fecha_inicio).getTime() -
+            new Date(a.fecha_inicio).getTime(),
+        );
+      setActividades(mapeadas);
+    }
+
     if (resDirs.error) toast.error("Error al cargar directivos.");
     else setDirectivos(resDirs.data || []);
     if (resProys.error) toast.error("Error al cargar proyectos.");
@@ -276,11 +372,20 @@ export default function AdminDashboard() {
     id: string,
     ocultar: boolean,
   ) => {
-    const { data, error } = await supabase
-      .from(tabla)
-      .update({ oculto: ocultar })
-      .eq("id", id)
-      .select("id");
+    const { data, error } =
+      tabla === "actividades"
+        ? await supabase
+            .from("actividad_organizaciones")
+            .update({ oculto: ocultar })
+            .eq("actividad_id", id)
+            .eq("organizacion_id", ORG_ID)
+            .select("actividad_id")
+        : await supabase
+            .from(tabla)
+            .update({ oculto: ocultar })
+            .eq("id", id)
+            .eq("organizacion_id", ORG_ID)
+            .select("id");
 
     if (error || !data?.length) {
       toast.error(`No se pudo actualizar ${tabla}.`);
@@ -293,10 +398,11 @@ export default function AdminDashboard() {
 
   const toggleDestacada = async (id: string, estadoActual: boolean) => {
     const { data, error } = await supabase
-      .from("actividades")
+      .from("actividad_organizaciones")
       .update({ destacada: !estadoActual })
-      .eq("id", id)
-      .select("id");
+      .eq("actividad_id", id)
+      .eq("organizacion_id", ORG_ID)
+      .select("actividad_id");
 
     if (error || !data?.length) {
       toast.error("Error al destacar evento.");
@@ -334,10 +440,48 @@ export default function AdminDashboard() {
     imagenUrl?: string | null,
   ) => {
     setIsSubmitting(true);
+
+    if (tabla === "actividades") {
+      // En actividades colaborativas solo se desvincula esta organización.
+      // Solo se borra el registro base (y la imagen) si ya no quedan orgs vinculadas.
+      const { error: errorUnlink } = await supabase
+        .from("actividad_organizaciones")
+        .delete()
+        .eq("actividad_id", id)
+        .eq("organizacion_id", ORG_ID);
+
+      if (errorUnlink) {
+        setIsSubmitting(false);
+        toast.error("No se pudo desvincular la actividad.");
+        return;
+      }
+
+      const { count } = await supabase
+        .from("actividad_organizaciones")
+        .select("actividad_id", { count: "exact", head: true })
+        .eq("actividad_id", id);
+
+      if ((count ?? 0) === 0) {
+        await supabase.from("actividades").delete().eq("id", id);
+        await eliminarImagen(imagenUrl);
+      }
+
+      setIsSubmitting(false);
+      toast.success(
+        (count ?? 0) === 0
+          ? "Actividad eliminada permanentemente"
+          : "Actividad removida de esta organización (sigue visible en las demás)",
+      );
+      setIsModalOpen(false);
+      fetchData(true);
+      return;
+    }
+
     const { data, error } = await supabase
       .from(tabla)
       .delete()
       .eq("id", id)
+      .eq("organizacion_id", ORG_ID)
       .select("id");
     setIsSubmitting(false);
 
@@ -349,6 +493,69 @@ export default function AdminDashboard() {
     toast.success("Registro eliminado permanentemente");
     setIsModalOpen(false);
     fetchData(true);
+  };
+
+  const formatearWhatsappAdmin = (raw: string) => {
+    const digitos = raw.replace(/\D/g, "");
+    if (digitos.length === 10) {
+      return `${digitos.slice(0, 3)} ${digitos.slice(3, 6)} ${digitos.slice(6)}`;
+    }
+    return raw || "Sin configurar";
+  };
+
+  const handleSaveConfig = async (
+    e: React.FormEvent,
+    seccion: "consejero" | "whatsapp",
+  ) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+    let fotoNueva: string | undefined;
+
+    try {
+      const payload: Record<string, unknown> = {
+        actualizado_en: new Date().toISOString(),
+      };
+
+      if (seccion === "whatsapp") {
+        payload.whatsapp_presidente =
+          configFormData.whatsapp_presidente.trim() || null;
+      } else {
+        if (consejeroFile) fotoNueva = await subirImagen(consejeroFile);
+        payload.consejero_nombre =
+          configFormData.consejero_nombre.trim() || null;
+        payload.consejero_descripcion =
+          configFormData.consejero_descripcion.trim() || null;
+        if (fotoNueva) payload.consejero_foto_url = fotoNueva;
+      }
+
+      const { data, error } = await supabase
+        .from("organizaciones")
+        .update(payload)
+        .eq("id", ORG_ID)
+        .select("id");
+
+      if (error) throw error;
+      if (!data?.length)
+        throw new Error("No se aplicó ningún cambio. Verifica tus permisos.");
+
+      if (fotoNueva && configFormData.consejero_foto_url) {
+        await eliminarImagen(configFormData.consejero_foto_url);
+      }
+
+      setConsejeroFile(null);
+      setIsModalOpen(false);
+      toast.success(
+        seccion === "whatsapp"
+          ? "WhatsApp actualizado"
+          : "Consejero actualizado",
+      );
+      fetchData(true);
+    } catch (error) {
+      if (fotoNueva) await eliminarImagen(fotoNueva);
+      toast.error(mensajeDeError(error, "Error al guardar los cambios."));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // --- MANEJO DE MODALES Y FORMULARIOS ---
@@ -364,6 +571,7 @@ export default function AdminDashboard() {
         fecha: item ? aInputLocal(item.fecha_inicio) : "",
         enlace: item?.enlace || "",
         descripcion: item?.descripcion || "",
+        orgs: item?.orgs_vinculadas?.length ? item.orgs_vinculadas : [ORG_ID],
       });
     if (modulo === "dir")
       setDirFormData({
@@ -423,6 +631,7 @@ export default function AdminDashboard() {
         case "dir":
           tabla = "directivos";
           payload = {
+            organizacion_id: ORG_ID,
             nombre: dirFormData.nombre,
             puesto: dirFormData.puesto,
             descripcion: dirFormData.descripcion,
@@ -435,6 +644,7 @@ export default function AdminDashboard() {
         case "proy":
           tabla = "proyectos";
           payload = {
+            organizacion_id: ORG_ID,
             titulo: proyFormData.titulo,
             descripcion: proyFormData.descripcion,
             tecnologias: proyFormData.tecnologias,
@@ -446,6 +656,7 @@ export default function AdminDashboard() {
           tabla = "patrocinadores";
           campoImagen = "logo_url";
           payload = {
+            organizacion_id: ORG_ID,
             nombre: patFormData.nombre,
             nivel: patFormData.nivel,
             enlace: patFormData.enlace,
@@ -473,6 +684,57 @@ export default function AdminDashboard() {
       if (!data?.length)
         throw new Error("No se aplicó ningún cambio. Verifica tus permisos.");
 
+      if (modulo === "act") {
+        const actividadId = data[0].id as string;
+        if (!esEdicion) {
+          const orgsCrear = esSuperAdmin
+            ? Array.from(new Set([ORG_ID, ...actFormData.orgs]))
+            : [ORG_ID];
+          const { error: errorLinks } = await supabase
+            .from("actividad_organizaciones")
+            .insert(
+              orgsCrear.map((orgId) => ({
+                actividad_id: actividadId,
+                organizacion_id: orgId,
+                oculto: false,
+                destacada: false,
+              })),
+            );
+          if (errorLinks) throw errorLinks;
+        } else if (esSuperAdmin) {
+          const previas = new Set<string>(
+            selectedItem?.orgs_vinculadas ?? [ORG_ID],
+          );
+          const deseadas = new Set<string>(
+            actFormData.orgs.length ? actFormData.orgs : [ORG_ID],
+          );
+          const agregar = Array.from(deseadas).filter((id) => !previas.has(id));
+          const quitar = Array.from(previas).filter((id) => !deseadas.has(id));
+
+          if (agregar.length) {
+            const { error: errAdd } = await supabase
+              .from("actividad_organizaciones")
+              .insert(
+                agregar.map((orgId) => ({
+                  actividad_id: actividadId,
+                  organizacion_id: orgId,
+                  oculto: false,
+                  destacada: false,
+                })),
+              );
+            if (errAdd) throw errAdd;
+          }
+          if (quitar.length) {
+            const { error: errDel } = await supabase
+              .from("actividad_organizaciones")
+              .delete()
+              .eq("actividad_id", actividadId)
+              .in("organizacion_id", quitar);
+            if (errDel) throw errDel;
+          }
+        }
+      }
+
       if (esEdicion && imagenNueva)
         await eliminarImagen(selectedItem?.[campoImagen]);
 
@@ -496,7 +758,10 @@ export default function AdminDashboard() {
   );
   const moduloModal = modalMode.split("_")[1];
   const esFormulario =
-    modalMode.startsWith("crear_") || modalMode.startsWith("editar_");
+    modalMode.startsWith("crear_") ||
+    (modalMode.startsWith("editar_") &&
+      modalMode !== "editar_consejero" &&
+      modalMode !== "editar_whatsapp");
 
   return (
     <div className="flex flex-col w-full min-h-screen bg-slate-50">
@@ -537,7 +802,7 @@ export default function AdminDashboard() {
           <div className="flex overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] gap-2 border-b border-neutral-200 w-full">
             {[
               { id: "actividades", label: "Actividades" },
-              { id: "directivos", label: "Directivos (Nosotros)" },
+              { id: "directivos", label: "Directivos" },
               { id: "proyectos", label: "Proyectos" },
               { id: "patrocinadores", label: "Patrocinadores" },
             ].map((tab) => (
@@ -664,6 +929,14 @@ export default function AdminDashboard() {
                                   Protegido
                                 </span>
                               )}
+                              {act.orgs_vinculadas.length > 1 && (
+                                <span className="ml-2 text-[10px] bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full font-bold">
+                                  Colab:{" "}
+                                  {act.orgs_vinculadas
+                                    .map((o) => o.toUpperCase())
+                                    .join(", ")}
+                                </span>
+                              )}
                             </td>
                             <td className="px-4 md:px-6 py-3 md:py-4 whitespace-nowrap">
                               {new Date(act.fecha_inicio).toLocaleDateString(
@@ -759,6 +1032,79 @@ export default function AdminDashboard() {
         {/* --- MÓDULO: MESA DIRECTIVA --- */}
         {mainTab === "directivos" && (
           <div className="animate-in fade-in duration-300">
+            {/* Tarjetas compactas: Consejero y WhatsApp de Presidencia */}
+            <div className="mb-6">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <Card className="lg:col-span-2 card-brand ring-0 border border-neutral-200 bg-white pb-0">
+                  <CardContent className="p-4 md:px-6 md:py-4 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div className="w-16 aspect-video rounded-md bg-neutral-200 overflow-hidden flex-shrink-0 border border-neutral-100">
+                        {configFormData.consejero_foto_url ? (
+                          <img
+                            src={configFormData.consejero_foto_url}
+                            alt={configFormData.consejero_nombre || "Consejero"}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-neutral-400 text-xs font-bold">
+                            {configFormData.consejero_nombre
+                              ? configFormData.consejero_nombre.charAt(0)
+                              : "C"}
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-neutral-900 truncate">
+                            {configFormData.consejero_nombre ||
+                              "Sin consejero asignado"}
+                          </span>
+                        </div>
+                        <p className="text-xs text-neutral-500 mt-0.5 truncate">
+                          Consejero/a
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setConsejeroFile(null);
+                        openModal("editar_consejero");
+                      }}
+                      className="text-sm text-neutral-400 hover:text-[#98002e] font-medium cursor-pointer whitespace-nowrap"
+                    >
+                      Editar
+                    </button>
+                  </CardContent>
+                </Card>
+
+                <Card className="card-brand ring-0 border border-neutral-200 bg-white pb-0">
+                  <CardContent className="p-4 md:px-6 md:py-4 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-slate-100 border border-neutral-200 flex items-center justify-center flex-shrink-0 text-neutral-500">
+                        <i className="icon-whatsapp-brands-solid-full text-lg"></i>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm text-neutral-900 truncate">
+                          {formatearWhatsappAdmin(
+                            configFormData.whatsapp_presidente,
+                          )}
+                        </div>
+                        <p className="text-xs text-neutral-500 mt-0.5 truncate">
+                          WhatsApp del presidente
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => openModal("editar_whatsapp")}
+                      className="text-sm text-neutral-400 hover:text-[#98002e] font-medium cursor-pointer whitespace-nowrap"
+                    >
+                      Editar
+                    </button>
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
+
             <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 mb-6">
               <h2 className="text-xl font-bold text-neutral-800">
                 Miembros Registrados
@@ -1126,6 +1472,161 @@ export default function AdminDashboard() {
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <div className="bg-white rounded-2xl w-full max-w-md p-5 sm:p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
+            {/* Editar Consejero */}
+            {modalMode === "editar_consejero" && (
+              <form
+                onSubmit={(e) => handleSaveConfig(e, "consejero")}
+                className="space-y-4"
+              >
+                <h3 className="text-xl font-bold bg-gradient-to-t from-[#5f2167] to-[#98002e] bg-clip-text text-transparent">
+                  Editar Consejero
+                </h3>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Nombre Completo
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={configFormData.consejero_nombre}
+                    onChange={(e) =>
+                      setConfigFormData({
+                        ...configFormData,
+                        consejero_nombre: e.target.value,
+                      })
+                    }
+                    className="w-full h-10 px-3 border rounded-md text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Descripción / Biografía
+                  </label>
+                  <textarea
+                    required
+                    value={configFormData.consejero_descripcion}
+                    onChange={(e) =>
+                      setConfigFormData({
+                        ...configFormData,
+                        consejero_descripcion: e.target.value,
+                      })
+                    }
+                    className="w-full p-3 border rounded-md h-24 resize-none text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Imagen 16:9 (Opcional)
+                  </label>
+                  {configFormData.consejero_foto_url && (
+                    <div className="mb-2 w-40 aspect-video rounded-md overflow-hidden border border-neutral-200 bg-neutral-100">
+                      <img
+                        src={configFormData.consejero_foto_url}
+                        alt="Foto actual del consejero"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return setConsejeroFile(null);
+                      if (!(file.type in EXTENSIONES_POR_MIME)) {
+                        toast.error(
+                          "Formato inválido. Selecciona una imagen (JPG, PNG, WebP).",
+                        );
+                        e.target.value = "";
+                        return setConsejeroFile(null);
+                      }
+                      if (file.size > TAMANO_MAXIMO_IMAGEN) {
+                        toast.error(
+                          "La imagen es muy pesada. El límite es 2MB.",
+                        );
+                        e.target.value = "";
+                        return setConsejeroFile(null);
+                      }
+                      setConsejeroFile(file);
+                    }}
+                    className="w-full text-xs"
+                  />
+                </div>
+                <div className="flex justify-end gap-3 mt-6">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConsejeroFile(null);
+                      setIsModalOpen(false);
+                    }}
+                    className="px-4 py-2 text-sm font-medium text-neutral-600 bg-neutral-100 rounded-md cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="px-4 py-2 text-sm font-medium text-white bg-gradient-to-r from-[#5f2167] to-[#98002e] rounded-md cursor-pointer"
+                  >
+                    {isSubmitting ? "Guardando..." : "Guardar"}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Editar WhatsApp de Presidencia */}
+            {modalMode === "editar_whatsapp" && (
+              <form
+                onSubmit={(e) => handleSaveConfig(e, "whatsapp")}
+                className="space-y-4"
+              >
+                <h3 className="text-xl font-bold bg-gradient-to-t from-[#5f2167] to-[#98002e] bg-clip-text text-transparent">
+                  Editar WhatsApp
+                </h3>
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    Número de WhatsApp del Presidente Vigente
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="Ej. 9991810904"
+                    value={configFormData.whatsapp_presidente}
+                    onChange={(e) =>
+                      setConfigFormData({
+                        ...configFormData,
+                        whatsapp_presidente: e.target.value,
+                      })
+                    }
+                    className="w-full h-10 px-3 border rounded-md text-sm"
+                  />
+                  <p className="text-xs text-neutral-500 mt-1.5">
+                    Vista previa en /contacto:{" "}
+                    <span className="font-medium text-neutral-800">
+                      {formatearWhatsappAdmin(
+                        configFormData.whatsapp_presidente,
+                      )}
+                    </span>
+                  </p>
+                </div>
+                <div className="flex justify-end gap-3 mt-6">
+                  <button
+                    type="button"
+                    onClick={() => setIsModalOpen(false)}
+                    className="px-4 py-2 text-sm font-medium text-neutral-600 bg-neutral-100 rounded-md cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="px-4 py-2 text-sm font-medium text-white bg-gradient-to-r from-[#5f2167] to-[#98002e] rounded-md cursor-pointer"
+                  >
+                    {isSubmitting ? "Guardando..." : "Guardar"}
+                  </button>
+                </div>
+              </form>
+            )}
             {/* Soft Delete (Ocultar) - Reutilizado para Actividades y Proyectos */}
             {modalMode === "eliminar_soft" && (
               <div className="text-center">
@@ -1277,6 +1778,60 @@ export default function AdminDashboard() {
                         className="w-full p-3 border rounded-md h-20 resize-none text-sm"
                       />
                     </div>
+                    {organizaciones.length > 1 && (
+                      <div>
+                        <label className="block text-xs font-bold text-neutral-700 mb-1">
+                          Organizaciones participantes
+                        </label>
+                        {esSuperAdmin ? (
+                          <div className="flex flex-wrap gap-2">
+                            {organizaciones.map((org) => {
+                              const activo = actFormData.orgs.includes(org.id);
+                              return (
+                                <label
+                                  key={org.id}
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-bold cursor-pointer ${
+                                    activo
+                                      ? "border-[#98002e] bg-[#98002e]/10 text-[#98002e]"
+                                      : "border-neutral-200 text-neutral-500"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={activo}
+                                    onChange={(e) => {
+                                      const siguiente = e.target.checked
+                                        ? [...actFormData.orgs, org.id]
+                                        : actFormData.orgs.filter(
+                                            (id) => id !== org.id,
+                                          );
+                                      setActFormData({
+                                        ...actFormData,
+                                        orgs: siguiente.length
+                                          ? siguiente
+                                          : [ORG_ID],
+                                      });
+                                    }}
+                                  />
+                                  {org.id.toUpperCase()}
+                                </label>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {actFormData.orgs.map((orgId) => (
+                              <span
+                                key={orgId}
+                                className="inline-flex px-2.5 py-1 rounded-md bg-neutral-100 border border-neutral-200 text-[11px] font-bold text-neutral-600"
+                              >
+                                {orgId.toUpperCase()}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
 

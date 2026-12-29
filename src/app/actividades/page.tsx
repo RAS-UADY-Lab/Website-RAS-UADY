@@ -10,7 +10,7 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card";
-import { supabase } from "@/lib/supabase"; // Importación fundamental
+import { supabase, ORG_ID } from "@/lib/supabase"; // Importación fundamental
 import Reveal from "@/components/ui/Reveal";
 
 // --- TIPOS DE DATOS ---
@@ -57,11 +57,13 @@ export default function ActividadesPage() {
       setIsLoading(true);
 
       const { data, error } = await supabase
-        .from("actividades")
-        .select("*")
-        .eq("es_interna", false) // Filtro maestro de seguridad
+        .from("actividad_organizaciones")
+        .select(
+          "actividades!inner(id, titulo, descripcion, fecha_inicio, enlace, imagen_url, es_interna)",
+        )
+        .eq("organizacion_id", ORG_ID)
         .eq("oculto", false)
-        .order("fecha_inicio", { ascending: false });
+        .eq("actividades.es_interna", false); // Filtro maestro de seguridad
 
       // 1. Asignar leyenda aleatoria en el cliente
       setLeyendaVacia(
@@ -70,15 +72,32 @@ export default function ActividadesPage() {
 
       if (!error && data) {
         // Mapeamos los datos de la base de datos a nuestra interfaz de TypeScript
-        const mapeados: Actividad[] = data.map((item) => ({
-          id: item.id,
-          titulo: item.titulo,
-          descripcion: item.descripcion || "",
-          fechaInicio: item.fecha_inicio,
-          enlace: item.enlace,
-          imagenUrl: item.imagen_url,
-          esInterna: item.es_interna,
-        }));
+        const mapeados: Actividad[] = data
+          .map((row) => {
+            const item = row.actividades as unknown as {
+              id: string;
+              titulo: string;
+              descripcion: string | null;
+              fecha_inicio: string;
+              enlace: string;
+              imagen_url: string | null;
+              es_interna: boolean;
+            };
+            return {
+              id: item.id,
+              titulo: item.titulo,
+              descripcion: item.descripcion || "",
+              fechaInicio: item.fecha_inicio,
+              enlace: item.enlace,
+              imagenUrl: item.imagen_url,
+              esInterna: item.es_interna,
+            };
+          })
+          .sort(
+            (a, b) =>
+              new Date(b.fechaInicio).getTime() -
+              new Date(a.fechaInicio).getTime(),
+          );
 
         const hoy = new Date();
         hoy.setHours(0, 0, 0, 0);

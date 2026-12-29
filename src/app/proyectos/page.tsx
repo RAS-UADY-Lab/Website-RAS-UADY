@@ -9,7 +9,7 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card";
-import { createBrowserClient } from "@supabase/ssr";
+import { supabase, ORG_ID } from "@/lib/supabase";
 import Reveal from "@/components/ui/Reveal";
 
 interface Proyecto {
@@ -25,17 +25,13 @@ export default function ProyectosPage() {
   const [proyectos, setProyectos] = useState<Proyecto[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  );
-
   useEffect(() => {
     const fetchProyectos = async () => {
       setIsLoading(true);
       const { data, error } = await supabase
         .from("proyectos")
         .select("*")
+        .eq("organizacion_id", ORG_ID)
         .eq("oculto", false)
         .order("creado_en", { ascending: false });
 
@@ -46,7 +42,7 @@ export default function ProyectosPage() {
     };
 
     fetchProyectos();
-  }, [supabase]);
+  }, []);
 
   return (
     <div className="flex flex-col w-full min-h-screen">
